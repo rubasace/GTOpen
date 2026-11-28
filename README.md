@@ -61,7 +61,9 @@ For a manual CPU build, run `cargo build --release -p server`, then `./target/re
 
 ### macOS (Apple silicon)
 
-GTOpen is reported to work on Apple silicon Macs, but it has not been thoroughly tested there. Follow the Linux steps: `./start.sh` builds for the CPU, since GPU solving needs an NVIDIA card.
+Follow the Linux steps: on macOS `./start.sh` builds with the `metal` feature, so postflop solves and reports run on the Mac's GPU through Apple Metal (no extra install: Metal ships with macOS). The Preflop Lab and three-player spots still solve on the CPU. `SOLVER_GPU=0 ./start.sh` forces the CPU.
+
+The Metal backend is new. To check it against the CPU solver on your Mac, run `tools/test_metal.sh` in a second terminal; it builds separately and does not touch the running app.
 
 ### Memory
 

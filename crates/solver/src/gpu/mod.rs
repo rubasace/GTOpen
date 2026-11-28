@@ -17,14 +17,23 @@ mod continuation_capacity;
 pub use continuation_capacity::stored_capacity_plan;
 #[cfg(feature = "preflop-research")]
 mod continuation_paging;
+#[cfg(not(feature = "gpu"))]
+mod metal_rt;
 use std::sync::Arc;
 
 use arena::{ArenaLayout, ZeroCheck};
 #[cfg(feature = "preflop-research")]
 pub use continuation_paging::{ContinuationWorkspace, PagedContinuationGpu};
+// One solver, two runtimes: CUDA (`gpu` feature) or Apple Metal (`metal`
+// feature, see metal_rt.rs), which mirrors the cudarc calls used here.
+#[cfg(feature = "gpu")]
 use cudarc::driver::{
     sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, LaunchConfig,
     PushKernelArg,
+};
+#[cfg(not(feature = "gpu"))]
+use metal_rt::{
+    sys, CudaContext, CudaFunction, CudaGraph, CudaModule, CudaSlice, CudaStream, LaunchConfig,
 };
 use plan::{GpuPlan, LevelSpan};
 use rayon::prelude::*;
@@ -74,8 +83,14 @@ fn prof_acc(
     Ok(())
 }
 
+#[cfg(feature = "gpu")]
 fn e(err: impl std::fmt::Debug) -> String {
     format!("cuda: {err:?}")
+}
+
+#[cfg(not(feature = "gpu"))]
+fn e(err: impl std::fmt::Debug) -> String {
+    format!("metal: {err:?}")
 }
 
 pub struct GpuSolver {
@@ -356,11 +371,15 @@ impl GpuSolver {
                 // compute_86 refuses to load on an A100 (8.0) and makes newer cards
                 // JIT from stale PTX. (&'static is what cudarc's CompileOptions
                 // wants; one tiny leak per process is fine.)
+                #[cfg(feature = "gpu")]
                 let (cc_maj, cc_min) = ctx.compute_capability().map_err(e)?;
+                #[cfg(feature = "gpu")]
                 let arch: &'static str =
                     Box::leak(format!("compute_{cc_maj}{cc_min}").into_boxed_str());
+                #[cfg(feature = "gpu")]
                 static PTX: std::sync::OnceLock<Result<cudarc::nvrtc::Ptx, String>> =
                     std::sync::OnceLock::new();
+                #[cfg(feature = "gpu")]
                 let ptx = PTX
                     .get_or_init(|| {
                         cudarc::nvrtc::compile_ptx_with_opts(
@@ -373,7 +392,11 @@ impl GpuSolver {
                         .map_err(e)
                     })
                     .clone()?;
+                #[cfg(feature = "gpu")]
                 let module = ctx.load_module(ptx).map_err(e)?;
+                // Metal compiles its shading-language translation of kernels.cu
+                #[cfg(not(feature = "gpu"))]
+                let module = ctx.load_module(include_str!("kernels.metal")).map_err(e)?;
 
                 let data_len = plan.arena_elements;
                 let mut h_staging = PinnedBuf::new(&ctx, data_len[0].max(data_len[1]))?;
@@ -1896,14 +1919,18 @@ impl GpuSolver {
 
 /// Cached (not write-combined) page-locked host memory: fast DMA in both
 /// directions and normal-speed CPU reads for the encode step.
+#[cfg(feature = "gpu")]
 pub(crate) struct PinnedBuf {
     ptr: *mut f32,
     len: usize,
 }
 
+#[cfg(feature = "gpu")]
 unsafe impl Send for PinnedBuf {}
+#[cfg(feature = "gpu")]
 unsafe impl Sync for PinnedBuf {}
 
+#[cfg(feature = "gpu")]
 impl PinnedBuf {
     pub(crate) fn new(ctx: &Arc<CudaContext>, len: usize) -> Result<PinnedBuf, String> {
         ctx.bind_to_thread().map_err(e)?;
@@ -1921,11 +1948,29 @@ impl PinnedBuf {
     }
 }
 
+#[cfg(feature = "gpu")]
 impl Drop for PinnedBuf {
     fn drop(&mut self) {
         unsafe {
             cudarc::driver::result::free_host(self.ptr as _).ok();
         }
+    }
+}
+
+/// Metal shares memory between CPU and GPU: staging is ordinary memory.
+#[cfg(not(feature = "gpu"))]
+pub(crate) struct PinnedBuf(Vec<f32>);
+
+#[cfg(not(feature = "gpu"))]
+impl PinnedBuf {
+    pub(crate) fn new(_ctx: &Arc<CudaContext>, len: usize) -> Result<PinnedBuf, String> {
+        Ok(PinnedBuf(vec![0.0; len]))
+    }
+    pub(crate) fn as_slice(&self) -> &[f32] {
+        &self.0
+    }
+    pub(crate) fn as_mut_slice(&mut self) -> &mut [f32] {
+        &mut self.0
     }
 }
 
@@ -1939,6 +1984,7 @@ pub fn estimate_vram(spot: &crate::game::Spot) -> u64 {
 /// (free, total) device VRAM in MB for GPU 0, or None if it can't be queried
 /// (no device / driver). Caches the primary-context handle so repeated queries
 /// don't re-init the device; `mem_get_info` always reads live free memory.
+#[cfg(feature = "gpu")]
 pub fn vram_info_mb() -> Option<(u64, u64)> {
     static MEM_CTX: std::sync::OnceLock<Option<Arc<CudaContext>>> = std::sync::OnceLock::new();
     // Without a CUDA runtime on the machine cudarc panics while loading it;
@@ -1950,6 +1996,16 @@ pub fn vram_info_mb() -> Option<(u64, u64)> {
                 .flatten()
         })
         .as_ref()?;
+    let (free, total) = ctx.mem_get_info().ok()?;
+    Some((free as u64 / 1_000_000, total as u64 / 1_000_000))
+}
+
+/// (free, total) MB of the Metal GPU's recommended working set, or None
+/// without a Metal device. Apple silicon shares this memory with the CPU.
+#[cfg(not(feature = "gpu"))]
+pub fn vram_info_mb() -> Option<(u64, u64)> {
+    static MEM_CTX: std::sync::OnceLock<Option<Arc<CudaContext>>> = std::sync::OnceLock::new();
+    let ctx = MEM_CTX.get_or_init(|| CudaContext::new(0).ok()).as_ref()?;
     let (free, total) = ctx.mem_get_info().ok()?;
     Some((free as u64 / 1_000_000, total as u64 / 1_000_000))
 }
@@ -2022,7 +2078,7 @@ fn write_arena(solver: &Solver, store: &Store, p: usize, data: &[f32]) {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "gpu"))]
 mod tests {
     use super::*;
     use crate::{parse_sizes, LockMode, PathStep, Spot, SpotConfig, StreetSizing, TreeConfig};

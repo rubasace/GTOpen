@@ -1,8 +1,10 @@
 //! GPU solver correctness tests. Require an NVIDIA GPU, the `gpu` feature,
 //! and libnvrtc on LD_LIBRARY_PATH:
 //!   cargo test --release --features gpu --test gpu
+//! or, on an Apple silicon Mac, the `metal` feature:
+//!   cargo test --release --features metal --test gpu
 
-#![cfg(feature = "gpu")]
+#![cfg(any(feature = "gpu", feature = "metal"))]
 
 use std::sync::Arc;
 

@@ -733,8 +733,9 @@ impl SpotRequest {
 // Handlers
 // ---------------------------------------------------------------------------
 
-/// GPU solving: on when compiled with the `gpu` feature unless SOLVER_GPU=0.
-#[cfg(feature = "gpu")]
+/// GPU solving: on when compiled with the `gpu` (CUDA) or `metal` (Apple) feature
+/// unless SOLVER_GPU=0.
+#[cfg(any(feature = "gpu", feature = "metal"))]
 fn gpu_enabled() -> bool {
     std::env::var("SOLVER_GPU").as_deref() != Ok("0")
 }
@@ -751,7 +752,7 @@ fn gpu_budget() -> (u64, bool) {
     let manual = std::env::var("SOLVER_GPU_MEM_MB")
         .ok()
         .and_then(|v| v.parse::<u64>().ok());
-    #[cfg(feature = "gpu")]
+    #[cfg(any(feature = "gpu", feature = "metal"))]
     {
         if gpu_enabled() {
             if let Some((free_mb, _total)) = solver::gpu::vram_info_mb() {
@@ -1133,7 +1134,7 @@ async fn start_solve(
             // loaded solve exits after one iteration and never adapts to new
             // locks.
             let base = lock_unpoisoned(&solver).iteration;
-            #[cfg(feature = "gpu")]
+            #[cfg(any(feature = "gpu", feature = "metal"))]
             if gpu_enabled() {
                 match gpu_solve_loop(&solver, &stop, &lock_gen, &app, &req, base) {
                     Ok(()) => return,
@@ -1407,7 +1408,7 @@ fn cpu_solve_loop(
 /// the CPU fallback resumes from a coherent regret+strategy pair — never a
 /// mix of a converged average with pre-solve regrets (the old strategy-only
 /// sync could leave exactly that).
-#[cfg(feature = "gpu")]
+#[cfg(any(feature = "gpu", feature = "metal"))]
 fn gpu_solve_loop(
     solver: &Arc<Mutex<Solver>>,
     stop: &AtomicBool,
@@ -1442,7 +1443,7 @@ fn gpu_solve_loop(
     result
 }
 
-#[cfg(feature = "gpu")]
+#[cfg(any(feature = "gpu", feature = "metal"))]
 #[allow(clippy::too_many_arguments)]
 fn gpu_solve_inner(
     gpu: &mut solver::gpu::GpuSolver,
@@ -3749,7 +3750,7 @@ fn report_solve(
     let base = solver.iteration;
     // Both fresh and profile-adaptation solves can run on the GPU. New
     // devices upload the current arenas and locks, preserving the baseline.
-    #[cfg(feature = "gpu")]
+    #[cfg(any(feature = "gpu", feature = "metal"))]
     if gpu_enabled() {
         match solver::gpu::GpuSolver::new(solver) {
             Err(e) => {

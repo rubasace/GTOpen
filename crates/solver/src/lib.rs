@@ -17,7 +17,9 @@ pub mod datagen_mix;
 pub mod evaluator;
 pub mod fit;
 pub mod game;
-#[cfg(feature = "gpu")]
+#[cfg(all(feature = "metal", not(feature = "gpu"), not(target_os = "macos")))]
+compile_error!("the `metal` feature needs macOS; use `gpu` for NVIDIA cards");
+#[cfg(any(feature = "gpu", feature = "metal"))]
 pub mod gpu;
 pub mod gpu_turn;
 pub mod icm;

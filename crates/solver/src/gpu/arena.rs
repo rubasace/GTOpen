@@ -1,6 +1,9 @@
 //! Exact host mapping for GPU arenas containing only visited action nodes.
 use std::sync::Arc;
 
+#[cfg(not(feature = "gpu"))]
+use super::metal_rt::{CudaSlice, CudaStream};
+#[cfg(feature = "gpu")]
 use cudarc::driver::{CudaSlice, CudaStream};
 use rayon::prelude::*;
 

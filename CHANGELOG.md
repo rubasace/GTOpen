@@ -2,6 +2,11 @@
 
 What changed in GTOpen, newest first, in plain words. The version you are running shows at the right end of the app's top bar.
 
+## 1.11.0 - 2026-11-28
+
+- Macs with Apple silicon: postflop solves and reports now run on the Mac's GPU (Apple Metal). `./start.sh` builds it automatically on macOS; set `SOLVER_GPU=0` to solve on the CPU instead. The Preflop Lab and three-player spots still solve on the CPU.
+- Restart needed: run `./start.sh` again so it rebuilds.
+
 ## 1.10.1 - 2026-11-25
 
 - Hand grids: the hand names and the numbers in the cells now have a dark edge round the letters, so they stay easy to read on bright green, yellow and orange cells. This covers every view in Browse (STRAT, EV, EQ, EXPLOIT), the Preflop Lab grid and the range editors.
